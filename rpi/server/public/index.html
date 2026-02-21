@@ -1,0 +1,375 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>ESP32 CSI | Analytics Dashboard</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+      :root {
+        --bg: #0b0e14;
+        --surface: #161b22;
+        --accent: #00f2ff;
+        --text: #e6edf3;
+        --danger: #ff4b4b;
+        --success: #238636;
+      }
+
+      body {
+        font-family:
+          -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        background-color: var(--bg);
+        color: var(--text);
+        margin: 0;
+        padding: 20px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+      }
+
+      .container {
+        width: 100%;
+        max-width: 1100px;
+      }
+
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+        gap: 15px;
+        margin-bottom: 20px;
+      }
+
+      .card {
+        background: var(--surface);
+        border: 1px solid #30363d;
+        border-radius: 8px;
+        padding: 20px;
+        text-align: center;
+        transition: all 0.3s ease;
+      }
+
+      .card.detected {
+        border-color: var(--danger);
+        box-shadow: 0 0 15px rgba(255, 75, 75, 0.3);
+      }
+
+      .card label {
+        font-size: 0.75rem;
+        color: #8b949e;
+        text-transform: uppercase;
+        letter-spacing: 1px;
+      }
+
+      .card div {
+        font-size: 1.8rem;
+        font-weight: bold;
+        margin-top: 5px;
+      }
+
+      #status-text {
+        color: var(--accent);
+      }
+
+      .alert-text {
+        color: var(--danger) !important;
+        animation: pulse 1s infinite;
+      }
+
+      .chart-box {
+        background: var(--surface);
+        border: 1px solid #30363d;
+        border-radius: 8px;
+        padding: 15px;
+        margin-bottom: 20px;
+      }
+
+      .chart-box label {
+        font-size: 0.7rem;
+        color: #8b949e;
+        margin-bottom: 10px;
+        display: block;
+        text-transform: uppercase;
+      }
+
+      .controls {
+        display: flex;
+        gap: 10px;
+        margin-bottom: 20px;
+      }
+
+      button {
+        padding: 10px 24px;
+        border-radius: 6px;
+        border: none;
+        font-weight: 600;
+        cursor: pointer;
+      }
+
+      .btn-rec {
+        background: var(--danger);
+        color: white;
+      }
+
+      .btn-rec.active {
+        background: #fff;
+        color: #000;
+      }
+
+      .btn-dl {
+        background: var(--success);
+        color: white;
+        display: none;
+      }
+
+      canvas#heatmap {
+        width: 100%;
+        height: 80px;
+        background: #000;
+        border-radius: 4px;
+        image-rendering: pixelated;
+      }
+
+      @keyframes pulse {
+        50% {
+          opacity: 0.5;
+        }
+      }
+    </style>
+  </head>
+
+  <body>
+    <div class="container">
+      <div
+        style="
+          display: flex;
+          justify-content: space-between;
+          align-items: center;
+          margin-bottom: 30px;
+        "
+      >
+        <h1 style="margin: 0; font-size: 1.5rem">
+          CSI <span style="color: var(--accent)">ANALYTICS</span> SYSTEM
+        </h1>
+        <div class="controls">
+          <button id="recBtn" class="btn-rec" onclick="toggleRec()">
+            START RECORDING
+          </button>
+          <button id="dlBtn" class="btn-dl" onclick="downloadCSV()">
+            DOWNLOAD CSV
+          </button>
+        </div>
+      </div>
+
+      <div class="grid">
+        <div class="card">
+            <label>ML Activity Detection</label>
+            <div id="ml-status" style="color: var(--accent)">
+                INITIALIZING...
+            </div>
+            <small id="ml-confidence" style="color:#8b949e">
+                Confidence: 0%
+            </small>
+        </div>
+
+        <div class="card" id="presence-card">
+          <label>Room Presence</label>
+          <div id="status-text">INITIALIZING...</div>
+          <small id="var-val" style="color: #8b949e">Variance: 0</small>
+        </div>
+        <div class="card">
+          <label>Signal Power</label>
+          <div id="rssi" style="color: var(--accent)">--</div>
+          <small>dBm</small>
+        </div>
+        <div class="card">
+          <label>Captured Frames</label>
+          <div id="count" style="color: var(--accent)">0</div>
+          <small>packets</small>
+        </div>
+      </div>
+
+      <div class="chart-box" style="height: 250px">
+        <label>CSI Amplitude (Magnitude)</label>
+        <canvas id="ampChart"></canvas>
+      </div>
+
+      <div class="chart-box" style="height: 250px">
+        <label>CSI Phase (Radians)</label>
+        <canvas id="phaseChart"></canvas>
+      </div>
+
+      <div class="chart-box" style="height: 250px">
+        <label>Raw CSI Stream (Interleaved I/Q)</label>
+        <canvas id="lineChart"></canvas>
+      </div>
+
+      <div class="chart-box">
+        <label>Time-Domain Waterfall (Amplitude)</label>
+        <canvas id="heatmap" width="384" height="60"></canvas>
+      </div>
+    </div>
+
+    <script>
+      const ampCtx = document.getElementById("ampChart").getContext("2d");
+      const phaseCtx = document.getElementById("phaseChart").getContext("2d");
+      const lineCtx = document.getElementById("lineChart").getContext("2d");
+      const heatCtx = document.getElementById("heatmap").getContext("2d");
+
+      let isRecording = false;
+      let sessionData = [];
+
+      // Helper for chart configuration
+      const getCfg = (color, min, max) => ({
+        type: "line",
+        data: {
+          labels: Array.from({ length: 192 }, (_, i) => i),
+          datasets: [
+            {
+              data: [],
+              borderColor: color,
+              borderWidth: 2,
+              fill: false,
+              pointRadius: 0,
+              tension: 0.2,
+            },
+          ],
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          animation: false,
+          plugins: { legend: false },
+          scales: {
+            y: { min, max, grid: { color: "#21262d" } },
+            x: { display: false },
+          },
+        },
+      });
+
+      const ampChart = new Chart(ampCtx, getCfg("#00ff88", 0, 100));
+      const phaseChart = new Chart(phaseCtx, getCfg("#ff9f43", -3.2, 3.2));
+      const lineChart = new Chart(lineCtx, getCfg("#00f2ff", -128, 127));
+
+      // Adjust lineChart for 384 points (interleaved)
+      lineChart.data.labels = Array.from({ length: 384 }, (_, i) => i);
+
+      function updateHeatmap(ampData) {
+        // 1. Shift the entire canvas content down by 1 pixel
+        const imgData = heatCtx.getImageData(0, 0, 384, 60);
+        heatCtx.putImageData(imgData, 0, 1);
+
+        // 2. Calculate how many pixels each data point should take
+        const pixelWidth = 384 / ampData.length;
+
+        // 3. Draw the new top row
+        ampData.forEach((val, i) => {
+          // Boost intensity (val * 4) so smaller movements are visible
+          const intensity = Math.min(255, val * 4);
+          heatCtx.fillStyle = `rgb(0, ${intensity}, ${intensity})`;
+
+          // i * pixelWidth ensures we cover the full 384px width
+          heatCtx.fillRect(i * pixelWidth, 0, pixelWidth, 1);
+        });
+      }
+      async function fetchData() {
+        try {
+          const res = await fetch("/data");
+          const data = await res.json();
+            if (data.mlStatus) {
+                document.getElementById("ml-status").innerText = data.mlStatus;
+                document.getElementById("ml-confidence").innerText =
+                    "Confidence: " + data.mlConfidence + "%";
+
+                // Optional: color change
+                if (data.mlStatus === "FALLING") {
+                    document.getElementById("ml-status").style.color = "var(--danger)";
+                } else {
+                    document.getElementById("ml-status").style.color = "var(--accent)";
+                }
+            }
+          if (data.csi && data.csi.length > 0) {
+            document.getElementById("rssi").innerText = data.rssi;
+            document.getElementById("var-val").innerText =
+              "Variance: " + data.variance;
+
+            const card = document.getElementById("presence-card");
+            const text = document.getElementById("status-text");
+
+            if (data.humanDetected) {
+              card.classList.add("detected");
+              text.innerText = "⚠️ MOTION DETECTED";
+              text.className = "alert-text";
+            } else {
+              card.classList.remove("detected");
+              text.innerText = "✓ ROOM CLEAR";
+              text.className = "";
+            }
+
+            // Update Charts
+            lineChart.data.datasets[0].data = data.csi;
+            lineChart.update();
+
+            ampChart.data.datasets[0].data = data.amplitude;
+            ampChart.update();
+
+            phaseChart.data.datasets[0].data = data.phase;
+            phaseChart.update();
+
+            updateHeatmap(data.amplitude);
+
+            if (isRecording) {
+              sessionData.push({
+                t: Date.now(),
+                r: data.rssi,
+                c: data.csi,
+                a: data.amplitude,
+                p: data.phase,
+              });
+              document.getElementById("count").innerText = sessionData.length;
+            }
+          }
+        } catch (e) {}
+        requestAnimationFrame(fetchData);
+      }
+
+      function toggleRec() {
+        isRecording = !isRecording;
+        const btn = document.getElementById("recBtn");
+        const dl = document.getElementById("dlBtn");
+        if (isRecording) {
+          sessionData = [];
+          btn.innerText = "STOP RECORDING";
+          btn.classList.add("active");
+          dl.style.display = "none";
+        } else {
+          btn.innerText = "START RECORDING";
+          btn.classList.remove("active");
+          if (sessionData.length > 0) dl.style.display = "block";
+        }
+      }
+
+      function downloadCSV() {
+        // Header for the CSV file
+        let csv =
+          "Timestamp,RSSI,Variance,Motion_Detected,Amplitude_Data,Phase_Data\n";
+
+        sessionData.forEach((d) => {
+          // We wrap arrays in quotes so Excel treats the whole array as one cell
+          const ampString = `"${d.a.join(",")}"`;
+          const phaseString = `"${d.p.join(",")}"`;
+          const detected = d.var > 3.5 ? "YES" : "NO";
+
+          csv += `${d.t},${d.r},${d.var},${detected},${ampString},${phaseString}\n`;
+        });
+
+        const blob = new Blob([csv], { type: "text/csv" });
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = `CSI_Session_${new Date().toISOString().slice(0, 19)}.csv`;
+        a.click();
+      }
+
+      fetchData();
+    </script>
+  </body>
+</html>

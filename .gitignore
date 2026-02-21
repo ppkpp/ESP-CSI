@@ -1,0 +1,40 @@
+# === ESP32 / IDF ===
+esp32_csi/build/
+esp32_csi/sdkconfig.old
+*.elf
+*.bin
+*.map
+*.log
+*.json
+
+# IDF component folders (optional, only if you manage them externally)
+esp32_csi/managed_components/*/
+
+# === Python ===
+rpi/Client/__pycache__/
+rpi/Client/*.pyc
+rpi/Client/*.pyo
+rpi/Client/*.pyd
+rpi/Client/.vscode/
+rpi/Client/.idea/
+rpi/Client/*.h5
+rpi/Client/*.keras
+rpi/Client/dataset.py
+rpi/Client/model_data/
+rpi/Client/*.log
+rpi/Client/*.env
+
+# === Node.js / server ===
+rpi/server/node_modules/
+rpi/server/package-lock.json
+rpi/server/yarn.lock
+rpi/server/.env
+rpi/server/.vscode/
+rpi/server/.idea/
+rpi/server/*.log
+
+# === OS / Editor ===
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
